@@ -1,6 +1,6 @@
 """
 therapy_voice.py — Main application
-RAG Therapy AI with Kokoro Voice
+Experimental AI companion with Kokoro Voice
 Run: python3 therapy_voice.py
 """
 
@@ -18,7 +18,7 @@ from scripts.voice_input import listen
 from scripts.prompt_builder import (
     build_system_prompt,
     format_retrieved_docs,
-    check_for_crisis
+    CRISIS_RESPONSE, route
 )
 from scripts.web_server import (
     start_ui_server,
@@ -71,7 +71,7 @@ OPENINGS = [
         "How are you really doing?"
     ),
     (
-        "Hello. Take a breath — you're safe here. "
+        "Hello. Take a breath — if you like. "
         "We'll go at whatever pace feels right. "
         "Where would you like to begin?"
     ),
@@ -109,21 +109,26 @@ def initialize():
     """Load all models and databases. Runs once at startup."""
 
     print("\n" + "="*55)
-    print("  THERAPY AI — Initializing")
+    print("  C.A.L.M. — Experimental AI companion — Initializing")
     print("="*55)
 
     print("\n[1/5] Loading knowledge base...")
     embeddings  = OllamaEmbeddings(model=EMBED_MODEL)
+    from pathlib import Path
+    if not (Path(DB_DIR) / "chroma.sqlite3").exists():
+        raise RuntimeError("Run python -m scripts.build_database first.")
     vectorstore = Chroma(
         persist_directory  = DB_DIR,
         embedding_function = embeddings,
         collection_name    = "therapy_knowledge"
     )
     collection_size = vectorstore._collection.count()
-    print(f"      Loaded {collection_size} passages from 5 books")
+    if not collection_size:
+        raise RuntimeError("Empty index. Run python -m scripts.build_database first.")
+    print(f"      Loaded {collection_size} passages")
 
     print("[2/5] Loading voice model (Kokoro)...")
-    tts = KPipeline(lang_code='en-us')
+    tts = KPipeline(lang_code='a')
     print("      Voice model ready")
 
     print("[3/5] Verifying LLM connection...")
@@ -344,27 +349,14 @@ def stream_response_with_voice(vectorstore, user_input, history, tts):
 # CRISIS RESPONSE
 # ═══════════════════════════════════════════════════════════
 
-CRISIS_RESPONSE = (
-    "I hear you, and what you just shared is something I'm taking "
-    "very seriously. You don't have to face this alone right now. "
-    "Please reach out to a crisis line immediately — in India you "
-    "can call iCall at 9152987821, or text HOME to 741741 from "
-    "anywhere. They have real humans available right now. "
-    "Can you do that for me?"
-)
-
-# ═══════════════════════════════════════════════════════════
-# MAIN APPLICATION
-# ═══════════════════════════════════════════════════════════
-
 def print_welcome():
     print("="*55)
-    print("  THERAPY AI")
-    print("  Knowledge: Rogers | Burns | Frankl | Brown | van der Kolk")
+    print("  C.A.L.M. — Experimental AI companion")
+    print("  For reflection only. No clinical care or emergency monitoring.")
     print("="*55)
     print("  'clear'  — start a fresh conversation")
     print("  'quit'   — exit")
-    print("  Crisis Resources: iCall India — 9152987821")
+
     print("="*55 + "\n")
 
 
@@ -408,9 +400,16 @@ def main():
 
             print(f"\nYou: {user_input}")
             send_to_ui({"type": "transcript", "role": "user", "text": user_input})
-            lower = user_input.lower().strip()
+            action = route(user_input)
+            if action == "safety":
+                print(f"\nSamantha: {CRISIS_RESPONSE}\n")
+                send_to_ui({"type": "state", "value": "speaking"})
+                send_to_ui({"type": "transcript", "role": "samantha", "text": CRISIS_RESPONSE})
+                speak(tts, CRISIS_RESPONSE)
+                send_to_ui({"type": "state", "value": "idle"})
+                continue
 
-            if any(word in lower for word in ["quit", "exit", "goodbye", "bye"]):
+            if action == "quit":
                 farewell = (
                     "Take good care of yourself. "
                     "Reaching out is always a sign of strength. Goodbye."
@@ -421,7 +420,7 @@ def main():
                 speak(tts, farewell)
                 break
 
-            if "clear" in lower or "start over" in lower:
+            if action == "clear":
                 history.clear()
                 print("\n[Conversation cleared]\n")
                 ack = "Of course. Let's start fresh. What's on your mind?"
@@ -429,14 +428,6 @@ def main():
                 send_to_ui({"type": "state", "value": "speaking"})
                 send_to_ui({"type": "transcript", "role": "samantha", "text": ack})
                 speak(tts, ack)
-                send_to_ui({"type": "state", "value": "idle"})
-                continue
-
-            if check_for_crisis(user_input):
-                print(f"\nSamantha: {CRISIS_RESPONSE}\n")
-                send_to_ui({"type": "state", "value": "speaking"})
-                send_to_ui({"type": "transcript", "role": "samantha", "text": CRISIS_RESPONSE})
-                speak(tts, CRISIS_RESPONSE)
                 send_to_ui({"type": "state", "value": "idle"})
                 continue
 

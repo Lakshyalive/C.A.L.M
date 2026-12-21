@@ -10,6 +10,7 @@ import time
 import webbrowser
 
 import uvicorn
+from scripts.local_ui import allowed_socket
 from fastapi import FastAPI, WebSocket
 from fastapi.responses import HTMLResponse
 
@@ -61,6 +62,10 @@ def set_welcome_messages(messages: list):
 async def websocket_endpoint(websocket: WebSocket):
     global _ever_connected
 
+    if not allowed_socket(websocket.headers.get("host"), websocket.headers.get("origin"),
+                          websocket.scope["server"][1]):
+        await websocket.close(code=1008)
+        return
     await websocket.accept()
 
     if not _ever_connected:
@@ -139,7 +144,7 @@ def send_to_ui(message: dict):
 async def root():
     try:
         with open("static/index.html", "r") as f:
-            return HTMLResponse(f.read())
+            return HTMLResponse(f.read(), headers={"Cache-Control": "no-store", "X-Frame-Options": "DENY"})
     except FileNotFoundError:
         return HTMLResponse("<h1>static/index.html not found</h1>", status_code=404)
 

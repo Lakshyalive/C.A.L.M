@@ -1,13 +1,11 @@
-"""
-build_database.py
-Reads 5 therapy books, chunks them, embeds them, saves to ChromaDB.
-Run this once. Takes about 5-10 minutes.
-"""
-
+"""Build a local index from original examples or explicitly selected private PDFs."""
+import argparse
 import os
 import sys
 import time
-import pymupdf  # PyMuPDF
+
+from scripts.sample import passages
+
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from langchain_ollama import OllamaEmbeddings
 from langchain_chroma import Chroma
@@ -87,6 +85,7 @@ def load_and_chunk_book(book_info):
     print(f"  Loading: {book_info['title']} by {book_info['author']}...")
 
     # Open PDF with PyMuPDF
+    import pymupdf
     pdf = pymupdf.open(filepath)
     full_text = ""
     for page in pdf:
@@ -126,22 +125,33 @@ def load_and_chunk_book(book_info):
 
 def build_database():
     print("\n" + "="*60)
-    print("  THERAPY RAG — Building Knowledge Database")
+    print("  C.A.L.M. — Building Knowledge Database")
     print("="*60)
     print(f"\nEmbedding model: {EMBED_MODEL}")
     print(f"Output directory: {DB_DIR}\n")
 
-    # Process all books
-    all_documents = []
-    for book in BOOKS:
-        chunks = load_and_chunk_book(book)
-        all_documents.extend(chunks)
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--books", action="store_true", help="Use private PDFs instead of examples")
+    args = parser.parse_args()
+    if os.path.exists(os.path.join(DB_DIR, "chroma.sqlite3")):
+        sys.exit("Index already exists. Move therapy_db aside before rebuilding.")
+
+    if args.books:
+        all_documents = [doc for book in BOOKS for doc in load_and_chunk_book(book)]
+    else:
+        all_documents = [
+            Document(page_content=text, metadata={
+                "framework": "SAMPLE", "author": "C.A.L.M.", "chunk_id": i,
+                "source": "examples/reflections.txt",
+            })
+            for i, text in enumerate(passages())
+        ]
 
     if not all_documents:
         print("ERROR: No documents loaded. Check your books/ folder.")
         sys.exit(1)
 
-    print(f"\nTotal chunks across all books: {len(all_documents)}")
+    print(f"\nTotal passages: {len(all_documents)}")
     print("\nBreakdown by framework:")
 
     framework_counts = {}
@@ -153,12 +163,12 @@ def build_database():
 
     # Build vector store
     print(f"\nEmbedding {len(all_documents)} chunks with {EMBED_MODEL}...")
-    print("This takes 5-10 minutes. Do not close the terminal.\n")
+
 
     start = time.time()
 
     embeddings  = OllamaEmbeddings(model=EMBED_MODEL)
-    vectorstore = Chroma.from_documents(
+    Chroma.from_documents(
         documents         = all_documents,
         embedding         = embeddings,
         persist_directory = DB_DIR,

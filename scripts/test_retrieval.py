@@ -3,6 +3,11 @@ test_retrieval.py
 Quick test to verify your vector database retrieval works correctly.
 """
 
+from pathlib import Path
+
+if not Path("therapy_db/chroma.sqlite3").exists():
+    raise SystemExit("Run python -m scripts.build_database first")
+
 from langchain_ollama import OllamaEmbeddings
 from langchain_chroma import Chroma
 
@@ -14,11 +19,9 @@ vectorstore = Chroma(
 )
 
 test_queries = [
-    "I feel so worthless and like nobody loves me",
-    "I can't stop thinking about a traumatic event",
-    "What is the meaning of life when everything feels pointless",
-    "I feel ashamed of who I am",
-    "My thoughts are spiraling and I can't control them"
+    "I have three deadlines and too much work.",
+    "I moved recently and feel lonely.",
+    "I want to celebrate a small success.",
 ]
 
 print("\nRETRIEVAL TEST\n" + "="*50)
@@ -26,6 +29,8 @@ print("\nRETRIEVAL TEST\n" + "="*50)
 for query in test_queries:
     print(f"\nQUERY: {query}")
     results = vectorstore.similarity_search_with_score(query, k=2)
+    if not results:
+        raise SystemExit("No results. Check your index.")
     for doc, score in results:
         print(f"  [{doc.metadata['framework']}] {doc.metadata['author']}")
         print(f"  Score: {score:.3f}")

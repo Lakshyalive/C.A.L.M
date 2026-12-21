@@ -34,7 +34,7 @@ def diagnose():
         collection_name="therapy_knowledge"
     )
     from kokoro import KPipeline
-    tts = KPipeline(lang_code='en-us')
+    tts = KPipeline(lang_code='a')
     
     # Pre-warm LLM
     ollama.chat(model=LLM_MODEL, messages=[{"role": "user", "content": "Say OK"}])
