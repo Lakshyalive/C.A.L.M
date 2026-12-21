@@ -140,6 +140,23 @@ The JSON lines report generated text, failures, mismatched pairs, medians and
 nearest-rank p95. With ten trials p95 is the maximum. These timings exclude
 recording, transcription, retrieval and physical speaker latency.
 
+### M1 sample run
+
+[Raw paired trials](examples/m1-sample.jsonl) · Apple M1, 8 GB, macOS 26.3.1,
+Python 3.11.15, Ollama 0.24.0, Llama 3.2 3B, Kokoro 0.9.4, af_heart at 0.92×.
+The input was the fictional workload question above, with the four-passage
+sample index. All twenty replies contained the same text.
+
+| Mode | Trials | First write median | First write p95 | Total median | Total p95 | Failures |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Blocking | 10 | 13.81 s | 25.70 s | 29.09 s | 41.27 s | 0 |
+| Streaming | 10 | 10.34 s | 17.51 s | 26.53 s | 36.96 s | 0 |
+
+Streaming reached the first write earlier in 9 of 10 pairs. Installation,
+browser rendering and other model checks overlapped portions of this run.
+The spread includes that background activity. Repeat on an idle machine with
+more prompts before generalizing the result.
+
 ## Troubleshooting
 
 | Symptom | Next check |
