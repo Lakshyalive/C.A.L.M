@@ -99,16 +99,22 @@ async def root():
 def start_ui_server(host="127.0.0.1", port=8000):
     """Start the FastAPI server in a background daemon thread."""
 
+    config = uvicorn.Config(app, host=host, port=port, log_level="warning",
+                            ws_ping_interval=5, ws_ping_timeout=5)
+    server = uvicorn.Server(config)
+
     def run():
         global _server_loop
         _server_loop = asyncio.new_event_loop()
         asyncio.set_event_loop(_server_loop)
-        config = uvicorn.Config(app, host=host, port=port, log_level="warning")
-        server = uvicorn.Server(config)
         _server_loop.run_until_complete(server.serve())
 
     thread = threading.Thread(target=run, daemon=True)
     thread.start()
-    time.sleep(1.5)                              # wait for server to bind
+    deadline = time.monotonic() + 10
+    while not server.started:
+        if not thread.is_alive() or time.monotonic() >= deadline:
+            raise RuntimeError("UI server failed to start. Check the loopback port.")
+        time.sleep(.05)
     webbrowser.open(f"http://{host}:{port}/#{SESSION}")     # auto-open browser
     print("      Use the automatically opened private session tab.")

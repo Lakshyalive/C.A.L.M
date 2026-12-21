@@ -64,3 +64,19 @@ class Runtime(unittest.TestCase):
             therapy_voice.stream_response_with_voice(store, "test", history, None)
         self.assertEqual(history, [])
         sink.abort.assert_called_once()
+
+    def test_reconnect_reports_current_state_without_transcript_replay(self):
+        client = TestClient(ui.app)
+        url = "ws://127.0.0.1:8000/ws"
+        headers = {"origin": "http://127.0.0.1:8000"}
+        with patch.object(ui, "_state", "thinking"):
+            with client.websocket_connect(url, headers=headers) as ws:
+                ws.send_text(ui.SESSION)
+                self.assertEqual(ws.receive_json(), {"type": "state", "value": "thinking",
+                                                     "enabled": False})
+                ws.send_json({"action": "start"})
+                self.assertTrue(ws.receive_json()["enabled"])
+                ws.send_json({"action": "stop"})
+                self.assertFalse(ws.receive_json()["enabled"])
+                self.assertTrue(ui.stop_listening_event.is_set())
+                self.assertTrue(ui.interrupt_event.is_set())

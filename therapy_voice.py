@@ -122,7 +122,7 @@ def initialize():
     print(f"      Loaded {collection_size} passages")
 
     print("[2/5] Loading voice model (Kokoro)...")
-    tts = KPipeline(lang_code='a')
+    tts = KPipeline(lang_code='a', repo_id='hexgrad/Kokoro-82M')
     print("      Voice model ready")
 
     print("[3/5] Verifying LLM connection...")
@@ -226,9 +226,8 @@ def main():
         if not mic_enabled.is_set():
             continue
         try:
-            send_to_ui({"type": "state", "value": "listening"})
-
-            user_input = listen(stop_event=stop_listening_event,
+            user_input = listen(stop_event=stop_listening_event, cancel=interrupt_event,
+                                on_open=lambda: send_to_ui({"type": "state", "value": "listening"}),
                                 on_closed=lambda: send_to_ui({"type": "state", "value": "thinking"}))
             if interrupt_event.is_set():
                 send_to_ui({"type": "state", "value": "idle"})
@@ -295,7 +294,8 @@ def main():
 
         except Exception as e:
             print(f"\n[Error: {e}]")
-            print("Try speaking again.\n")
+            mic_enabled.clear()
+            print("Fix the error and restart the microphone.\n")
             send_to_ui({"type": "state", "value": "idle"})
 
 if __name__ == "__main__":

@@ -63,14 +63,15 @@ def relevant(doc, distance):
     return distance <= limit
 
 
-def format_retrieved_docs(docs_with_scores):
+def format_retrieved_docs(docs_with_scores, *, distance_limit=None):
     """Format retrieved documents into clean context string."""
     if not docs_with_scores:
         return "No specific passages retrieved. Respond from general training."
 
     context_parts = []
     for doc, score in docs_with_scores:
-        if not relevant(doc, score):
+        accepted = relevant(doc, score) if distance_limit is None else score <= distance_limit
+        if not accepted:
             continue
 
         framework = doc.metadata.get("framework", "GENERAL")

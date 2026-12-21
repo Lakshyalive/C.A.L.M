@@ -1,31 +1,25 @@
 # Development roadmap
 
-The next milestone is a reproducible voice run on a second machine. Work is
-ordered by what will make that result easier to evaluate. Dates depend on
-testing and contributor availability.
+## Verified on a second machine
 
-## 1. Verify a fresh install on another device
+[Hosted macOS checks](https://github.com/Lakshyalive/C.A.L.M/actions/runs/50864888962)
+installed the voice stack, ran synthetic microphone and playback tests and
+verified all four sample rankings against Ollama and Chroma. The Linux jobs
+tested the model-free pipeline on Python 3.11 and 3.12.
 
-Run the README from a shallow clone and an empty environment. Record the OS,
-CPU, RAM, Python and Ollama versions, top match for each sample query and any
-audio setup changes. Use invented input. A redacted report plus a documentation
-fix or a confirmed working setup completes this task.
+The [turn pipeline](scripts/pipeline.py) checks interruptions between blocks.
+The [matched benchmark](scripts/benchmark.py) compares the time to first write
+and total duration with a simulated device. See the README for reproduction.
 
-## 2. Test interruption without physical audio
+## Remaining work before a stable release
 
-Inject a fake token stream, synthesizer and output sink into the voice loop.
-Cover interruption during generation and playback. Assert workers stop within
-a timeout, no old audio reaches the next turn and a second turn succeeds in CI.
-
-## 3. Compare latency with matched inputs
-
-Use identical prompts, retrieved text, model settings and warm-up for both
-modes. Measure time to first audio write and total duration separately. Emit
-machine-readable results for at least ten runs per mode with median, p95 and
-failure counts. Include device details and a sample-only reproduction command.
-
-## Before a stable release
-
-Review safety false positives and missed cases with synthetic prompts, verify
-model download behavior on first launch, and review third-party asset rights
-before adding any demo recordings.
+1. Collect a [first-run report](https://github.com/Lakshyalive/C.A.L.M/issues/1)
+   from an independent tester with real audio hardware. Record OS, memory,
+   Python and Ollama versions, setup friction and whether playback actually
+   stops. Use fictional input and omit recordings.
+2. Measure physical onset and interruption delay separately from simulated
+   playback. Compare cold and warm results on at least two devices.
+3. Test retrieval distance on unseen paraphrases and unrelated queries.
+   Review missed risk phrases and false positives using invented examples.
+4. Document which models need network access at first launch and verify a
+   subsequent offline run from a populated cache.

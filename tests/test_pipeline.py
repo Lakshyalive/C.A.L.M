@@ -102,3 +102,27 @@ class Pipeline(unittest.TestCase):
                                ("I am not suicidal but I took too many pills", "safety")]:
             with self.subTest(text=text):
                 self.assertEqual(route(text), expected)
+
+    def test_stuck_generation_after_interrupt(self):
+        event = threading.Event()
+        release = threading.Event()
+        finished = threading.Event()
+        output = []
+
+        def generate():
+            event.set()
+            release.wait(2)
+            try:
+                yield "old turn."
+            finally:
+                finished.set()
+
+        try:
+            result = run_turn(generate, list, Sink, event, emit=output.append, grace=.05)
+            self.assertIsNone(result)
+            event.clear()
+            self.assertEqual(run_turn(lambda: ["new."], list, Sink, event), "new.")
+        finally:
+            release.set()
+        self.assertTrue(finished.wait(1))
+        self.assertEqual(output, [])

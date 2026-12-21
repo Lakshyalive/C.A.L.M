@@ -61,7 +61,7 @@ def _open_input_stream(callback, chunk_size, max_retries=5, retry_delay=0.6):
     raise last_err
 
 
-def record_until_silence(stop_event=None):
+def record_until_silence(stop_event=None, on_open=lambda: None):
     """
     Record audio with live visual feedback.
     Stops after SILENCE_SECONDS of quiet following speech.
@@ -83,6 +83,7 @@ def record_until_silence(stop_event=None):
     start = time.monotonic()
     silence = None
     try:
+        on_open()
         while time.monotonic() - start < MAX_DURATION:
             if stop_event is not None and stop_event.is_set():
                 break
@@ -135,15 +136,15 @@ def transcribe(audio_array):
     return text if text else None
 
 
-def listen(stop_event=None, on_closed=lambda: None):
+def listen(stop_event=None, on_open=lambda: None, on_closed=lambda: None, cancel=None):
     """Main entry point — record then transcribe.
 
     stop_event — optional threading.Event for early termination.
     When set, recording stops immediately and whatever audio has been
     captured is transcribed (secondary 'done' button behaviour).
     """
-    audio = record_until_silence(stop_event=stop_event)
+    audio = record_until_silence(stop_event=stop_event, on_open=on_open)
     on_closed()
-    if audio is None:
+    if audio is None or (cancel is not None and cancel.is_set()):
         return None
     return transcribe(audio)

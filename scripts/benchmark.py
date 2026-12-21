@@ -65,7 +65,7 @@ def main():
         raise SystemExit("Build the four-passage sample first")
     query = "I have three deadlines this week. Please reply in two short sentences."
     docs = db.similarity_search_with_score(query, k=TOP_K)
-    prompt = build_system_prompt(format_retrieved_docs(docs))
+    prompt = build_system_prompt(format_retrieved_docs(docs, distance_limit=1.5))
     messages = [{"role": "system", "content": prompt}, {"role": "user", "content": query}]
     options = dict(OPTIONS, temperature=0, seed=17, num_predict=60)
     tts = KPipeline(lang_code="a", repo_id="hexgrad/Kokoro-82M")
@@ -87,7 +87,7 @@ def main():
             row = {"pair": pair, "mode": mode}
             start = time.perf_counter()
             try:
-                reply = run_turn(generate, synth,  lambda: sink,
+                reply = run_turn(generate, synth, lambda: sink,
                                  threading.Event(), blocking=mode == "blocking")
                 row.update(first_write_s=sink.first - start,
                            total_s=time.perf_counter() - start, text=reply)

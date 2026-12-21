@@ -11,8 +11,8 @@ There is no guaranteed response time. This tracker does not provide emergency
 support. For a non-sensitive model behavior bug use a fictional example in a
 regular issue.
 
-Run on a single-user machine. The local socket checks browser origins but local
-programs can forge headers. Never expose the service through a tunnel. Treat
+Run on a single-user machine. The local socket requires a session token and checks browser origins.
+Keep the private launch URL out of logs and reports. Local programs may read browser data. Never expose the service through a tunnel. Treat
 the index as readable source text and review any custom material before use.
 If sensitive data was committed, removing a file from the latest version alone
 does not remove earlier copies. Report the affected paths privately.
