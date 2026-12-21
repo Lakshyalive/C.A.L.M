@@ -5,6 +5,7 @@ import sys
 import time
 
 from scripts.sample import passages
+from scripts.config import DB_DIR, EMBED_MODEL
 
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from langchain_ollama import OllamaEmbeddings
@@ -59,8 +60,6 @@ BOOKS = [
 ]
 
 BOOKS_DIR   = "./books"
-DB_DIR      = "./therapy_db"
-EMBED_MODEL = "nomic-embed-text"
 
 # ── Text Splitter ─────────────────────────────────────────────────────────────
 # chunk_size=600: Large enough for meaningful context, small enough for precision

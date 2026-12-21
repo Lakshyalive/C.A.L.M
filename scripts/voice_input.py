@@ -3,15 +3,18 @@ voice_input.py — Microphone recording + Whisper transcription
 """
 
 import time
-import threading
+from collections import deque
+from queue import SimpleQueue, Empty
 import numpy as np
 import sounddevice as sd
 from faster_whisper import WhisperModel
 
-# ── Load Whisper ──────────────────────────────────────────
-print("[STT] Loading Whisper small model...")
-whisper = WhisperModel("small", device="cpu", compute_type="int8")
-print("[STT] Whisper ready")
+from functools import lru_cache
+
+
+@lru_cache(maxsize=1)
+def recognizer():
+    return WhisperModel("small", device="cpu", compute_type="int8")
 
 
 # ── Settings — TUNE THESE if needed ──────────────────────
@@ -69,100 +72,46 @@ def record_until_silence(stop_event=None):
       • If already in 'speaking' phase → transcribe what's buffered.
       • If still in 'waiting' phase    → treat as timeout (no speech).
     """
-    audio_buffer  = []
-    state         = {"phase": "waiting"}   # waiting → speaking → done/timeout
-    silence_start = [None]
-    speech_start  = [time.time()]
-    lock          = threading.Lock()
-
-    chunk_size = int(SAMPLE_RATE * 0.05)   # 50 ms chunks for responsive meter
+    pending = SimpleQueue()
+    pre_roll = deque(maxlen=6)
+    audio_buffer = []
 
     def audio_callback(indata, frames, timestamp, status):
+        pending.put(indata.copy())
 
-
-        chunk = indata.flatten().copy()
-        rms   = float(np.sqrt(np.mean(chunk ** 2)))
-
-        with lock:
-            now = time.time()
-
-            # Draw live level meter
-            bars = min(int(rms * 600), 35)
-            if state["phase"] == "waiting":
-                indicator = "🔇 Waiting"
-            elif state["phase"] == "speaking":
-                indicator = "🔴 Recording"
-            else:
-                indicator = "⏸  Silence"
-
-            print(
-                f"\r  {indicator}  {'█' * bars:<35}  {rms:.3f}  ",
-                end="", flush=True
-            )
-
-            # State machine
-            if state["phase"] == "waiting":
-                if rms > SPEECH_THRESHOLD:
-                    state["phase"] = "speaking"
-                    silence_start[0] = None
-                elif now - speech_start[0] > PRE_SPEECH_TIMEOUT:
-                    state["phase"] = "timeout"
-                    return
-
-            elif state["phase"] == "speaking":
-                audio_buffer.append(chunk)
-                if rms < SPEECH_THRESHOLD:
-                    if silence_start[0] is None:
-                        silence_start[0] = now
-                    elif now - silence_start[0] >= SILENCE_SECONDS:
-                        speech_duration = sum(len(c) for c in audio_buffer) / SAMPLE_RATE
-                        if speech_duration >= MIN_SPEECH_SECS:
-                            state["phase"] = "done"
-                else:
-                    silence_start[0] = None
-
-            elif state["phase"] == "done":
-                return  # Stop collecting
-
-    print("\n🎙  Listening... (speak naturally, pause when done)\n")
-
+    stream = _open_input_stream(audio_callback, int(SAMPLE_RATE * .05))
+    start = time.monotonic()
+    silence = None
     try:
-        stream = _open_input_stream(audio_callback, chunk_size)
-    except Exception as e:
-        raise RuntimeError(f"Error opening InputStream: {e}") from e
-
-    try:
-        deadline = time.time() + MAX_DURATION
-        while time.time() < deadline:
-            time.sleep(0.05)
-            with lock:
-                if state["phase"] in ("done", "timeout"):
-                    break
-            # External stop signal (user clicked the mic button)
+        while time.monotonic() - start < MAX_DURATION:
             if stop_event is not None and stop_event.is_set():
-                with lock:
-                    if state["phase"] == "speaking":
-                        state["phase"] = "done"    # Finalise: transcribe what's buffered
-                    else:
-                        state["phase"] = "timeout" # Nothing useful recorded yet
+                break
+            try:
+                chunk = pending.get(timeout=.05).reshape(-1)
+            except Empty:
+                continue
+            now = time.monotonic()
+            loud = np.sqrt(np.mean(chunk ** 2)) > SPEECH_THRESHOLD
+            if not audio_buffer:
+                if not loud:
+                    pre_roll.append(chunk)
+                    if now - start > PRE_SPEECH_TIMEOUT:
+                        break
+                    continue
+                audio_buffer.extend(pre_roll)
+            audio_buffer.append(chunk)
+            if loud:
+                silence = None
+            elif silence is None:
+                silence = now
+            elif now - silence >= SILENCE_SECONDS and len(audio_buffer) * .05 >= MIN_SPEECH_SECS:
                 break
     finally:
         try:
             stream.stop()
+        finally:
             stream.close()
-        except Exception:
-            pass
-
-    print()  # New line after meter
-
-    if state["phase"] == "timeout":
-        print("  [No speech detected — try speaking louder or check mic]\n")
-        return None
-
-    if not audio_buffer:
-        return None
-
-    return np.concatenate(audio_buffer)
+    return np.concatenate(audio_buffer) if audio_buffer else None
 
 
 def transcribe(audio_array):
@@ -172,7 +121,7 @@ def transcribe(audio_array):
 
     print("  ✍  Transcribing...", end="\r")
 
-    segments, _ = whisper.transcribe(
+    segments, _ = recognizer().transcribe(
         audio_array,
         language       = "en",
         beam_size      = 5,
@@ -186,7 +135,7 @@ def transcribe(audio_array):
     return text if text else None
 
 
-def listen(stop_event=None):
+def listen(stop_event=None, on_closed=lambda: None):
     """Main entry point — record then transcribe.
 
     stop_event — optional threading.Event for early termination.
@@ -194,6 +143,7 @@ def listen(stop_event=None):
     captured is transcribed (secondary 'done' button behaviour).
     """
     audio = record_until_silence(stop_event=stop_event)
+    on_closed()
     if audio is None:
         return None
     return transcribe(audio)

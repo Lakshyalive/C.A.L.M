@@ -47,7 +47,7 @@
 
       /* Layout */
       --header-h:     58px;
-      --panel-h:      158px;
+      --panel-h:      205px;
       --radius:       12px;
       --radius-lg:    18px;
     }
@@ -484,7 +484,7 @@
     ════════════════════════════════════════════════════ */
     @media (max-width: 520px) {
       .row.samantha .bubble { font-size: 1.2rem; }
-      #panel { --panel-h: 148px; }
+      #panel { --panel-h: 195px; }
     }
   </style>
 </head>
@@ -550,7 +550,8 @@
 
     </button>
 
-    <div id="panel-caption">Llama 3.2 · Kokoro TTS · Evidence-based RAG</div>
+    <button id="capture" disabled style="padding:8px 16px;border-radius:18px;cursor:pointer">Microphone off</button>
+    <div id="panel-caption">Llama 3.2 · Kokoro TTS · Local RAG</div>
   </div>
 
   <!-- Reconnect banner -->
@@ -576,8 +577,8 @@
 
     /* ── Status text map ───────────────────────────────── */
     const STATUS = {
-      idle:      'Awaiting your voice',
-      listening: 'Listening…  ·  click mic to finish',
+      idle:      'Ready',
+      listening: 'Recording · click mic to finish',
       thinking:  'Thinking…',
       speaking:  'Speaking  ·  click to interrupt',
     };
@@ -655,37 +656,43 @@
       if (appState === 'listening') {
         // Secondary ‘done’ button — stop recording and transcribe immediately
         ws.send(JSON.stringify({ action: 'done_listening' }));
-        // Snap UI for instant feedback
-        appState = 'thinking';
-        document.body.className = 's-thinking';
-        statusEl.textContent = 'Processing…';
 
       } else if (appState === 'speaking' || appState === 'thinking') {
         // Interrupt Samantha mid-response
         ws.send(JSON.stringify({ action: 'interrupt' }));
-        setState('listening');
-        statusEl.textContent = 'Interrupted — listening…';
       }
       // idle: button is informational only
     }
 
     /* ── WebSocket with auto-reconnect ─────────────────── */
+    const capture = document.getElementById('capture');
+    const session = location.hash.slice(1) || sessionStorage.getItem('calm');
+    if (session) sessionStorage.setItem('calm', session);
+    history.replaceState(null, '', location.pathname);
+    let enabled = false;
+    capture.onclick = () => ws.send(JSON.stringify({action: enabled ? 'stop' : 'start'}));
+
     function connect() {
       ws = new WebSocket(`ws://${location.host}/ws`);
 
       ws.onopen = () => {
+        ws.send(session || '');
         connPill.className  = 'live';
         connLabel.textContent = 'Live';
         banner.classList.remove('show');
-        setState('idle');
+        capture.disabled = true;
         startTimer();
       };
 
-      ws.onclose = () => {
+      ws.onclose = event => {
+        capture.disabled = true;
+        capture.textContent = 'Disconnected';
         connPill.className  = '';
         connLabel.textContent = 'Reconnecting';
         banner.classList.add('show');
-        setTimeout(connect, 3000);
+        if (event.code === 1008) {
+          banner.textContent = 'Use the private tab opened by C.A.L.M. Only one tab can connect.';
+        } else setTimeout(connect, 3000);
       };
 
       ws.onerror = () => ws.close();
@@ -696,6 +703,9 @@
 
         /* state ─ update orb + label */
         if (msg.type === 'state') {
+          capture.disabled = false;
+          enabled = msg.enabled;
+          capture.textContent = enabled ? 'Stop microphone' : 'Start microphone';
           setState(msg.value);
         }
 

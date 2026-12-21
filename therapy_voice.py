@@ -8,8 +8,7 @@ import random
 import time
 import numpy as np
 import ollama
-import threading
-import queue
+from scripts.pipeline import run_turn, remember
 
 from langchain_ollama import OllamaEmbeddings
 from langchain_chroma import Chroma
@@ -18,12 +17,12 @@ from scripts.voice_input import listen
 from scripts.prompt_builder import (
     build_system_prompt,
     format_retrieved_docs,
-    CRISIS_RESPONSE, route
+    CRISIS_RESPONSE, route, relevant
 )
 from scripts.web_server import (
     start_ui_server,
     send_to_ui,
-    set_welcome_messages,
+    mic_enabled,
     interrupt_event,
     stop_listening_event,
 )
@@ -32,12 +31,7 @@ from scripts.web_server import (
 # CONFIGURATION — Edit these if needed
 # ═══════════════════════════════════════════════════════════
 
-LLM_MODEL   = "llama3.2:3b"
-EMBED_MODEL = "nomic-embed-text"
-DB_DIR      = "./therapy_db"
-VOICE       = "af_heart"     # af_heart=warm | bf_emma=professional | af_bella=soft
-SPEED       = 0.92           # Slightly slower = calming
-TOP_K       = 4              # Number of book passages to retrieve per query
+from scripts.config import LLM_MODEL, EMBED_MODEL, DB_DIR, VOICE, SPEED, TOP_K, RATE, BLOCK, OPTIONS
 
 # ═══════════════════════════════════════════════════════════
 # VARIED OPENING GREETINGS
@@ -86,7 +80,7 @@ OPENINGS = [
 def synthesize_sentence(tts, sentence):
     """Convert one sentence to audio array (public, used by the pipeline)."""
     sentence = sentence.strip()
-    if not sentence or len(sentence) < 2:
+    if not sentence or len(sentence) < 1:
         return None
     chunks = []
     try:
@@ -156,198 +150,47 @@ def retrieve(vectorstore, query, k=TOP_K):
 # STREAMING PIPELINE
 # ═══════════════════════════════════════════════════════════
 
-SENTENCE_ENDS = {'.', '!', '?', '…'}
+def output():
+    import sounddevice as sd
+    return sd.OutputStream(samplerate=RATE, channels=1, dtype="float32", blocksize=BLOCK)
 
 
+def audio_for(tts, text):
+    audio = synthesize_sentence(tts, text)
+    if audio is None:
+        return None
+    peak = np.max(np.abs(audio))
+    if peak > .01:
+        audio = audio * (.88 / peak)
+    return np.asarray(audio, dtype=np.float32).reshape(-1, 1)
 
 
 def speak(tts, text):
-    """
-    Single-shot TTS for short non-RAG responses (opening, farewell, crisis).
-    Polls interrupt_event every 30 ms so the user can interrupt at any time.
-    After completion, calls sd.stop() + waits 0.25 s so macOS CoreAudio fully
-    releases the 24000 Hz output device before listen() opens the 16000 Hz
-    InputStream (prevents PaErrorCode -9986 / AUHAL -10851).
-    """
-    import sounddevice as sd
-    audio = synthesize_sentence(tts, text)
-    if audio is not None:
-        audio = np.array(audio, dtype=np.float32)
-        peak  = np.max(np.abs(audio))
-        if peak > 0.01:
-            audio = (audio / peak) * 0.88
-
-        # Tail silence so the last word isn't clipped
-        tail  = np.zeros(int(24000 * 0.3), dtype=np.float32)
-        audio = np.concatenate([audio, tail])
-
-        sd.play(audio, samplerate=24000)
-
-        # Wait for playback to finish, bail on interrupt
-        duration = len(audio) / 24000.0
-        t0 = time.time()
-        while time.time() - t0 < duration:
-            if interrupt_event.is_set():
-                sd.stop()
-                time.sleep(0.25)   # Let CoreAudio release the device
-                return
-            time.sleep(0.03)
-        sd.wait()
-        sd.stop()                  # Explicitly release output device
-        time.sleep(0.25)           # Let macOS CoreAudio fully tear down
+    run_turn(lambda: [text], lambda s: audio_for(tts, s), output, interrupt_event)
+    time.sleep(.25)
 
 
 def stream_response_with_voice(vectorstore, user_input, history, tts):
-    """
-    3-thread pipeline:
-      Thread 1 — streams LLM tokens, detects sentence boundaries, queues text
-      Thread 2 — synthesizes queued sentences into audio arrays
-      Thread 3 — plays audio arrays immediately via sounddevice (no subprocess)
+    retrieved = retrieve(vectorstore, user_input)
+    context = format_retrieved_docs(retrieved)
+    messages = [{"role": "system", "content": build_system_prompt(context)}, *history,
+                {"role": "user", "content": user_input}]
 
-    Supports mid-stream interruption via interrupt_event.
-    """
+    def tokens():
+        for chunk in ollama.chat(model=LLM_MODEL, messages=messages, stream=True, options=OPTIONS):
+            yield chunk["message"]["content"]
 
-    # Clear any leftover interrupt from a previous cycle
-    interrupt_event.clear()
+    def emit(token):
+        print(token, end="", flush=True)
+        send_to_ui({"type": "stream", "role": "samantha", "token": token})
 
-    # Start timing for Time-to-Speech latency
-    pipeline_start = time.time()
-
-    # ── Retrieve context ──────────────────────────────────
-    retrieved     = retrieve(vectorstore, user_input)
-    context       = format_retrieved_docs(retrieved)
-    system_prompt = build_system_prompt(context)
-
-    history.append({"role": "user", "content": user_input})
-    messages = [{"role": "system", "content": system_prompt}] + history
-
-    # ── Sources ───────────────────────────────────────────
-    sources = [
-        f"{doc.metadata['framework']} — {doc.metadata['author']}"
-        for doc, score in retrieved if score < 1.5
-    ]
-
-    # ── Queues connecting the three threads ───────────────
-    synth_queue = queue.Queue()   # Thread 1 → Thread 2: sentence strings
-    audio_queue = queue.Queue()   # Thread 2 → Thread 3: numpy audio arrays
-
-    # ── Thread 2: Synthesis ───────────────────────────────
-    def synthesis_worker():
-        while True:
-            sentence = synth_queue.get()
-            if sentence is None or interrupt_event.is_set():
-                audio_queue.put(None)
-                break
-            audio = synthesize_sentence(tts, sentence)
-            if audio is not None and not interrupt_event.is_set():
-                audio_queue.put(audio)
-
-    # ── Thread 3: Playback ────────────────────────────────
-    def playback_worker():
-        import sounddevice as sd
-
-        stream = sd.OutputStream(
-            samplerate = 24000,
-            channels   = 1,
-            dtype      = "float32",
-            blocksize  = 4096,
-        )
-        stream.start()
-
-        first_chunk_played = False
-        while True:
-            audio_data = audio_queue.get()
-            if audio_data is None or interrupt_event.is_set():
-                break
-
-            if not first_chunk_played:
-                first_chunk_played = True
-                tts_latency = time.time() - pipeline_start
-                print(f"\n  [Time-to-Speech Latency: {tts_latency:.2f}s]")
-
-            audio_data = np.array(audio_data, dtype=np.float32)
-            peak = np.max(np.abs(audio_data))
-            if peak > 0.01:
-                audio_data = (audio_data / peak) * 0.88
-
-            stream.write(audio_data.reshape(-1, 1))
-
-        # Short silence drain so audio doesn't click on close
-        stream.write(np.zeros((int(24000 * 0.15), 1), dtype=np.float32))
-        stream.stop()
-        stream.close()
-        # Let macOS CoreAudio fully release the 24000 Hz device before
-        # the next listen() cycle opens a 16000 Hz InputStream.
-        import sounddevice as _sd
-        try:
-            _sd.stop()
-        except Exception:
-            pass
-        time.sleep(0.25)
-
-    # Start background threads
-    synth_thread = threading.Thread(target=synthesis_worker, daemon=True)
-    play_thread  = threading.Thread(target=playback_worker,  daemon=True)
-    synth_thread.start()
-    play_thread.start()
-
-    # ── Thread 1: Stream tokens (main thread) ─────────────
-    current_sentence = ""
-    full_response    = []
-
-    print("\nSamantha: ", end="", flush=True)
     send_to_ui({"type": "state", "value": "speaking"})
+    reply = run_turn(tokens, lambda s: audio_for(tts, s), output, interrupt_event, emit)
+    if reply and not interrupt_event.is_set():
+        remember(history, user_input, reply)
+    time.sleep(.25)
+    return reply, [doc.metadata["author"] for doc, score in retrieved if relevant(doc, score)], context
 
-    try:
-        llm_stream = ollama.chat(
-            model    = LLM_MODEL,
-            messages = messages,
-            stream   = True,
-            options  = {
-                "temperature":    0.72,
-                "top_p":          0.9,
-                "repeat_penalty": 1.1,
-                "num_predict":    250,
-            }
-        )
-
-        for chunk in llm_stream:
-            if interrupt_event.is_set():
-                break
-
-            token = chunk['message']['content']
-            print(token, end="", flush=True)
-            full_response.append(token)
-            current_sentence += token
-
-            send_to_ui({"type": "stream", "role": "samantha", "token": token})
-
-            # Sentence boundary detected — queue for TTS immediately
-            if current_sentence.rstrip() and current_sentence.rstrip()[-1] in SENTENCE_ENDS:
-                synth_queue.put(current_sentence.strip())
-                current_sentence = ""
-
-        # Queue any remaining text after stream ends (or after interrupt)
-        if current_sentence.strip() and not interrupt_event.is_set():
-            synth_queue.put(current_sentence.strip())
-
-        print("\n")
-
-    finally:
-        # ── Shutdown pipeline ─────────────────────────────────
-        synth_queue.put(None)   # Tell synthesis thread to stop
-        synth_thread.join()     # Wait for synthesis to finish
-        play_thread.join()      # Wait for audio to finish playing
-
-    # ── Save to history ───────────────────────────────────
-    full_text = "".join(full_response)
-    history.append({"role": "assistant", "content": full_text})
-
-    return full_text, list(set(sources)), context
-
-# ═══════════════════════════════════════════════════════════
-# CRISIS RESPONSE
-# ═══════════════════════════════════════════════════════════
 
 def print_welcome():
     print("="*55)
@@ -370,28 +213,26 @@ def main():
     opening = random.choice(OPENINGS)
     print(f"Samantha: {opening}\n")
 
-    # Send the opening immediately — messages are buffered until the browser
-    # connects, so there's no race condition regardless of connection timing.
-    send_to_ui({"type": "state", "value": "speaking"})
+    mic_enabled.wait()
     send_to_ui({"type": "transcript", "role": "samantha", "text": opening})
+    send_to_ui({"type": "state", "value": "speaking"})
     speak(tts, opening)
     send_to_ui({"type": "state", "value": "idle"})
 
-    # Store the opening so page refreshes and late connections still see it.
-    set_welcome_messages([
-        {"type": "transcript", "role": "samantha", "text": opening},
-        {"type": "state", "value": "idle"},
-    ])
-
     while True:
-        # Clear all events from the previous cycle
+        mic_enabled.wait()
         interrupt_event.clear()
         stop_listening_event.clear()
-
+        if not mic_enabled.is_set():
+            continue
         try:
             send_to_ui({"type": "state", "value": "listening"})
 
-            user_input = listen(stop_event=stop_listening_event)
+            user_input = listen(stop_event=stop_listening_event,
+                                on_closed=lambda: send_to_ui({"type": "state", "value": "thinking"}))
+            if interrupt_event.is_set():
+                send_to_ui({"type": "state", "value": "idle"})
+                continue
 
             if not user_input:
                 print("  [Didn't catch that — try speaking again]\n")

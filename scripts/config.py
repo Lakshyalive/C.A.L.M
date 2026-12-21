@@ -1,0 +1,10 @@
+LLM_MODEL = "llama3.2:3b"
+EMBED_MODEL = "nomic-embed-text"
+DB_DIR = "./therapy_db"
+VOICE = "af_heart"
+SPEED = 0.92
+TOP_K = 4
+HISTORY_TURNS = 4
+RATE = 24000
+BLOCK = RATE // 50
+OPTIONS = {"temperature": 0.72, "top_p": 0.9, "repeat_penalty": 1.1, "num_predict": 250}

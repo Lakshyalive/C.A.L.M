@@ -21,3 +21,7 @@ uvicorn[standard]==0.47.0
 # Utilities
 python-dotenv==1.2.2
 rich==15.0.0
+
+# spaCy curated transformers still uses torch.jit.script
+torch==2.10.0
+transformers==4.57.6

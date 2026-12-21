@@ -24,3 +24,27 @@ jobs:
           if git ls-files | grep -Ei '(^|/)(books|therapy_db|data)/|\.(pdf|wav|sqlite3)$'; then
             exit 1
           fi
+  runtime:
+    runs-on: macos-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: brew install portaudio espeak-ng ollama
+      - run: python -m pip install -r requirements.txt
+      - run: python -m spacy download en_core_web_sm
+      - run: python -m pip check
+      - run: python -m unittest discover -s integration -v
+      - name: Check real sample embeddings and Chroma rankings
+        run: |
+          ollama serve > "$RUNNER_TEMP/ollama.log" 2>&1 &
+          server=$!
+          trap 'kill "$server" || true' EXIT
+          for i in {1..30}; do ollama list && break || sleep 1; done
+          ollama pull nomic-embed-text
+          python -m scripts.build_database
+          python -m scripts.test_retrieval

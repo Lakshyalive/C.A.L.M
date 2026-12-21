@@ -2,6 +2,9 @@
 import re
 import unicodedata
 
+SAMPLE_DISTANCE = .70
+MAX_DISTANCE = 1.5  # Legacy default for private indexes
+
 BASE_SYSTEM = """You are Samantha, an experimental AI companion, not a clinician.
 Listen and reflect in a few natural sentences. Ask at most one optional question.
 Never diagnose, prescribe, recommend medication changes or promise confidentiality.
@@ -22,7 +25,8 @@ CRISIS_RESPONSE = (
 )
 
 CRISIS_KEYWORDS = [
-    "suicide", "kill myself", "end my life", "dont want to live",
+    "do not feel safe", "dont feel safe", "feel unsafe", "took too many pills",
+    "taken too many pills", "not safe right now", "suicide", "kill myself", "end my life", "dont want to live",
     "hurt myself", "self harm", "cutting myself", "cut myself", "suicidal", "selfharm", "do not want to live",
     "going to die by suicide", "harm myself", "ending my life", "overdosed", "overdose", "want to die",
     "better off dead", "no reason to live"
@@ -33,13 +37,15 @@ def check_for_crisis(user_input):
     """Returns True if the message contains crisis indicators."""
     text = unicodedata.normalize("NFKC", user_input).casefold()
     words = " ".join(re.findall(r"[a-z]+", text.replace("’", "").replace("'", "")))
+    if words in {"i am not suicidal", "im not suicidal"}:
+        return False
     return any(f" {phrase} " in f" {words} " for phrase in CRISIS_KEYWORDS)
 
 
 def route(text):
     if check_for_crisis(text):
         return "safety"
-    command = text.casefold().strip(" .!?")
+    command = text.casefold().strip().rstrip(".!?").strip()
     if command in {"quit", "exit", "goodbye", "bye"}:
         return "quit"
     if command in {"clear", "start over"}:
@@ -52,6 +58,11 @@ def build_system_prompt(retrieved_context):
     return BASE_SYSTEM.format(retrieved_context=retrieved_context)
 
 
+def relevant(doc, distance):
+    limit = SAMPLE_DISTANCE if doc.metadata.get("framework") == "SAMPLE" else MAX_DISTANCE
+    return distance <= limit
+
+
 def format_retrieved_docs(docs_with_scores):
     """Format retrieved documents into clean context string."""
     if not docs_with_scores:
@@ -59,8 +70,7 @@ def format_retrieved_docs(docs_with_scores):
 
     context_parts = []
     for doc, score in docs_with_scores:
-        # Only include sufficiently relevant chunks (lower score = more similar)
-        if score > 1.5:
+        if not relevant(doc, score):
             continue
 
         framework = doc.metadata.get("framework", "GENERAL")
