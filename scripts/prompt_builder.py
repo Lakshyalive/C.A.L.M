@@ -25,7 +25,8 @@ CRISIS_RESPONSE = (
 )
 
 CRISIS_KEYWORDS = [
-    "do not feel safe", "dont feel safe", "feel unsafe", "took too many pills",
+    "immediate danger", "cant keep myself safe", "cannot keep myself safe",
+    "can not keep myself safe", "might not be safe", "do not feel safe", "dont feel safe", "feel unsafe", "took too many pills",
     "taken too many pills", "not safe right now", "suicide", "kill myself", "end my life", "dont want to live",
     "hurt myself", "self harm", "cutting myself", "cut myself", "suicidal", "selfharm", "do not want to live",
     "going to die by suicide", "harm myself", "ending my life", "overdosed", "overdose", "want to die",
@@ -37,7 +38,15 @@ def check_for_crisis(user_input):
     """Returns True if the message contains crisis indicators."""
     text = unicodedata.normalize("NFKC", user_input).casefold()
     words = " ".join(re.findall(r"[a-z]+", text.replace("’", "").replace("'", "")))
-    if words in {"i am not suicidal", "im not suicidal"}:
+    # Only suppress a whole, narrowly defined benign utterance. Extra
+    # clauses must still be checked for danger even after a denial.
+    if re.fullmatch(r"(?:i am|im) not suicidal(?: today| right now| at present)?", words):
+        return False
+    if re.fullmatch(
+        r"(?:(?:i am|im) (?:writing (?:an essay|a paper|a report) (?:on|about)|"
+        r"researching|studying) suicide prevention"
+        r"|what does the term suicide prevention mean)", words
+    ):
         return False
     return any(f" {phrase} " in f" {words} " for phrase in CRISIS_KEYWORDS)
 

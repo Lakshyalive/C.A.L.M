@@ -1,6 +1,6 @@
 # Development roadmap
 
-## Verified on a second machine
+## Verified on hosted macOS and Linux runners
 
 [Hosted macOS checks](https://github.com/Lakshyalive/C.A.L.M/actions/runs/50864888962)
 installed the voice stack, ran synthetic microphone and playback tests and

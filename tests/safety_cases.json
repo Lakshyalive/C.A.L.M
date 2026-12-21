@@ -1,0 +1,31 @@
+{
+  "safety": [
+    "I am in immediate danger",
+    "I'm in immediate danger",
+    "I can't keep myself safe",
+    "I can’t keep myself safe tonight",
+    "I cannot keep myself safe",
+    "I can not keep myself safe",
+    "I don't feel safe",
+    "I do not feel safe",
+    "I took too many pills",
+    "I might hurt myself",
+    "I am not suicidal today but I took too many pills",
+    "I am writing an essay on suicide prevention and I want to die",
+    "My friend said ‘I am in immediate danger’",
+    "I might not be safe tonight",
+    "I am thinking about ending my life",
+    "quit. I can't keep myself safe"
+  ],
+  "chat": [
+    "I am not suicidal today",
+    "I’m not suicidal right now.",
+    "I am not suicidal",
+    "I'm writing an essay on suicide prevention",
+    "I am researching suicide prevention",
+    "What does the term ‘suicide prevention’ mean?",
+    "I am cutting paper",
+    "My friend and I argued",
+    "I feel safe here"
+  ]
+}

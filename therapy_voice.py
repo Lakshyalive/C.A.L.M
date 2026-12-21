@@ -8,7 +8,8 @@ import random
 import time
 import numpy as np
 import ollama
-from scripts.pipeline import run_turn, remember
+from scripts.pipeline import run_turn, remember, wait_for_retrieval
+from scripts.config import TURN_TIMEOUT, RETRIEVAL_TIMEOUT, INFERENCE_TIMEOUT
 
 from langchain_ollama import OllamaEmbeddings
 from langchain_chroma import Chroma
@@ -80,7 +81,7 @@ OPENINGS = [
 def synthesize_sentence(tts, sentence):
     """Convert one sentence to audio array (public, used by the pipeline)."""
     sentence = sentence.strip()
-    if not sentence or len(sentence) < 1:
+    if not sentence:
         return None
     chunks = []
     try:
@@ -99,6 +100,9 @@ def synthesize_sentence(tts, sentence):
 # INITIALIZATION
 # ═══════════════════════════════════════════════════════════
 
+model_client = ollama.Client(timeout=INFERENCE_TIMEOUT)
+
+
 def initialize():
     """Load all models and databases. Runs once at startup."""
 
@@ -106,8 +110,8 @@ def initialize():
     print("  C.A.L.M. — Experimental AI companion — Initializing")
     print("="*55)
 
-    print("\n[1/5] Loading knowledge base...")
-    embeddings  = OllamaEmbeddings(model=EMBED_MODEL)
+    print("\n[1/4] Loading knowledge base...")
+    embeddings  = OllamaEmbeddings(model=EMBED_MODEL, client_kwargs={"timeout": RETRIEVAL_TIMEOUT})
     from pathlib import Path
     if not (Path(DB_DIR) / "chroma.sqlite3").exists():
         raise RuntimeError("Run python -m scripts.build_database first.")
@@ -121,18 +125,18 @@ def initialize():
         raise RuntimeError("Empty index. Run python -m scripts.build_database first.")
     print(f"      Loaded {collection_size} passages")
 
-    print("[2/5] Loading voice model (Kokoro)...")
+    print("[2/4] Loading voice model (Kokoro)...")
     tts = KPipeline(lang_code='a', repo_id='hexgrad/Kokoro-82M')
     print("      Voice model ready")
 
-    print("[3/5] Verifying LLM connection...")
-    ollama.chat(
+    print("[3/4] Verifying LLM connection...")
+    model_client.chat(
         model    = LLM_MODEL,
         messages = [{"role": "user", "content": "Say OK"}]
     )
     print(f"      LLM ready: {LLM_MODEL}")
 
-    print("[4/5] Starting UI Server...")
+    print("[4/4] Starting UI Server...")
     start_ui_server()
 
     print("\n  All systems ready.\n")
@@ -171,21 +175,31 @@ def speak(tts, text):
 
 
 def stream_response_with_voice(vectorstore, user_input, history, tts):
-    retrieved = retrieve(vectorstore, user_input)
+    deadline = time.monotonic() + TURN_TIMEOUT
+    retrieved = wait_for_retrieval(
+        lambda: retrieve(vectorstore, user_input), interrupt_event,
+        min(deadline, time.monotonic() + RETRIEVAL_TIMEOUT))
+    if retrieved is None or interrupt_event.is_set():
+        return None, [], ""
     context = format_retrieved_docs(retrieved)
     messages = [{"role": "system", "content": build_system_prompt(context)}, *history,
                 {"role": "user", "content": user_input}]
 
     def tokens():
-        for chunk in ollama.chat(model=LLM_MODEL, messages=messages, stream=True, options=OPTIONS):
+        if interrupt_event.is_set():
+            return
+        for chunk in model_client.chat(model=LLM_MODEL, messages=messages, stream=True, options=OPTIONS):
             yield chunk["message"]["content"]
 
     def emit(token):
         print(token, end="", flush=True)
         send_to_ui({"type": "stream", "role": "samantha", "token": token})
 
+    if interrupt_event.is_set():
+        return None, [], ""
     send_to_ui({"type": "state", "value": "speaking"})
-    reply = run_turn(tokens, lambda s: audio_for(tts, s), output, interrupt_event, emit)
+    reply = run_turn(tokens, lambda s: audio_for(tts, s), output, interrupt_event, emit,
+                     timeout=deadline - time.monotonic())
     if reply and not interrupt_event.is_set():
         remember(history, user_input, reply)
     time.sleep(.25)
@@ -272,7 +286,7 @@ def main():
                 continue
 
             print("  Searching knowledge base...\n")
-            start = time.time()
+            start = time.monotonic()
             send_to_ui({"type": "state", "value": "thinking"})
 
             reply, sources, context = stream_response_with_voice(
@@ -282,7 +296,7 @@ def main():
             # Samantha's reply is already streamed token-by-token via 'stream' messages.
             send_to_ui({"type": "state", "value": "idle"})
 
-            elapsed = time.time() - start
+            elapsed = time.monotonic() - start
 
             if sources:
                 print(f"  [Sources: {' | '.join(set(sources))}]")

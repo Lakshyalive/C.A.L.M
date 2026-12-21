@@ -18,7 +18,7 @@ continues writing. You can test the conversation logic with Python alone.
 
 ## Try the core in under a minute
 
-Use Python 3.11. If you cloned before the history cleanup, save your own work
+Use Python 3.11. If you cloned before v0.2.0-alpha.1, save your own work
 privately and clone again. Avoid merging old branches, which can restore removed files.
 
 ```sh
@@ -112,12 +112,19 @@ Microphone → Whisper small → English routing
 [The main loop](therapy_voice.py) retains four completed conversation pairs.
 [Each turn](scripts/pipeline.py) has separate generation, synthesis and playback
 workers. Playback checks cancellation between 20 ms blocks. The application
-allows 180 seconds per turn and one second for shutdown. A blocked native call
+allows 180 seconds from the start of retrieval through playback, plus one
+second for worker shutdown. Retrieval has a 30-second limit and Ollama chat
+uses a 60-second network inactivity timeout. Recording and transcription are
+outside that budget. The queues hold up to four sentences and two audio arrays.
+Stopping during retrieval discards its result. Audio opens only once the
+first synthesized block is available. A blocked native call
 may outlive this grace period. Cancellation cannot retract already buffered sound.
 [The browser bridge](scripts/web_server.py) delivers transcript updates and
 forwards interruption events. [Routing](scripts/prompt_builder.py) runs before
 commands and retrieval. Its English phrase list can both miss and overflag
-statements. The model can ignore prompt instructions. See the
+statements. The [fictional routing cases](tests/safety_cases.json) track misses
+and false positives separately. These are regression tests, not a clinical
+evaluation. The model can ignore prompt instructions. See the
 [safety test plan](CONTRIBUTING.md#safety-checks).
 
 ## Measuring the wait
@@ -141,6 +148,9 @@ nearest-rank p95. With ten trials p95 is the maximum. These timings exclude
 recording, transcription, retrieval and physical speaker latency.
 
 ### M1 sample run
+
+These measurements predate the bounded queues and delayed speaker opening in
+v0.2.0-alpha.1. They describe the earlier pipeline.
 
 [Raw paired trials](examples/m1-sample.jsonl) · Apple M1, 8 GB, macOS 26.3.1,
 Python 3.11.15, Ollama 0.24.0, Llama 3.2 3B, Kokoro 0.9.4, af_heart at 0.92×.

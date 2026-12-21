@@ -8,3 +8,6 @@ HISTORY_TURNS = 4
 RATE = 24000
 BLOCK = RATE // 50
 OPTIONS = {"temperature": 0.72, "top_p": 0.9, "repeat_penalty": 1.1, "num_predict": 250}
+TURN_TIMEOUT = 180
+RETRIEVAL_TIMEOUT = 30
+INFERENCE_TIMEOUT = 60

@@ -126,3 +126,41 @@ class Pipeline(unittest.TestCase):
             release.set()
         self.assertTrue(finished.wait(1))
         self.assertEqual(output, [])
+
+    def test_cancel_before_pipeline_start(self):
+        event = threading.Event()
+        event.set()
+        self.assertIsNone(run_turn(self.fail, self.fail, self.fail, event))
+
+    def test_cancel_before_output_initialization(self):
+        event = threading.Event()
+
+        def synthesize(text):
+            event.set()
+            return [1]
+
+        self.assertIsNone(run_turn(lambda: ["test."], synthesize, self.fail, event))
+
+    def test_retrieval_timeout(self):
+        from scripts.pipeline import wait_for_retrieval
+        release = threading.Event()
+        try:
+            with self.assertRaises(TimeoutError):
+                wait_for_retrieval(lambda: release.wait(3), threading.Event(), time.monotonic() + .05)
+        finally:
+            release.set()
+
+    def test_backpressure_cancel(self):
+        event = threading.Event()
+        seen = []
+
+        def write(block):
+            time.sleep(.05)
+            event.set()
+
+        sink = Sink()
+        sink.write = write
+        result = run_turn(lambda: iter(["text."] * 1000), lambda s: [1],
+                          lambda: sink, event, emit=seen.append)
+        self.assertIsNone(result)
+        self.assertLess(len(seen), 20)

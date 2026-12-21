@@ -58,7 +58,7 @@ class Runtime(unittest.TestCase):
         sink = Mock()
         sink.write.side_effect = lambda data: ui.interrupt_event.set()
         ui.interrupt_event.clear()
-        with patch.object(therapy_voice.ollama, "chat", return_value=[{"message": {"content": "Hi."}}]), \
+        with patch.object(therapy_voice.model_client, "chat", return_value=[{"message": {"content": "Hi."}}]), \
                 patch.object(therapy_voice, "output", return_value=sink), \
                 patch.object(therapy_voice, "audio_for", return_value=[1] * 1000):
             therapy_voice.stream_response_with_voice(store, "test", history, None)
@@ -80,3 +80,61 @@ class Runtime(unittest.TestCase):
                 self.assertFalse(ws.receive_json()["enabled"])
                 self.assertTrue(ui.stop_listening_event.is_set())
                 self.assertTrue(ui.interrupt_event.is_set())
+
+
+class Cancellation(unittest.TestCase):
+    def setUp(self):
+        ui.interrupt_event.clear()
+        self.addCleanup(ui.interrupt_event.clear)
+        self.store = Mock()
+        self.store.similarity_search_with_score.return_value = []
+
+    def check_cancelled(self, allow_state=False):
+        history = []
+        with patch.object(therapy_voice.model_client, "chat") as model, \
+                patch.object(therapy_voice, "output") as output, \
+                patch.object(therapy_voice, "send_to_ui") as send:
+            if allow_state:
+                send.side_effect = lambda msg: ui.interrupt_event.set()
+            reply, _, _ = therapy_voice.stream_response_with_voice(self.store, "test", history, None)
+            self.assertIsNone(reply)
+            self.assertEqual(history, [])
+            model.assert_not_called()
+            output.assert_not_called()
+            if not allow_state:
+                send.assert_not_called()
+
+    def test_cancel_before_retrieval(self):
+        ui.interrupt_event.set()
+        self.check_cancelled()
+        self.store.similarity_search_with_score.assert_not_called()
+
+    def test_cancel_during_retrieval(self):
+        def search(*args, **kwargs):
+            ui.interrupt_event.set()
+            return []
+
+        self.store.similarity_search_with_score.side_effect = search
+        self.check_cancelled()
+        self.store.similarity_search_with_score.assert_called_once()
+
+    def test_cancel_blocked_retrieval(self):
+        import threading
+        import time
+        release = threading.Event()
+
+        def search(*args, **kwargs):
+            ui.interrupt_event.set()
+            release.wait(3)
+            return []
+
+        self.store.similarity_search_with_score.side_effect = search
+        start = time.monotonic()
+        try:
+            self.check_cancelled()
+            self.assertLess(time.monotonic() - start, 1)
+        finally:
+            release.set()
+
+    def test_cancel_before_model_request(self):
+        self.check_cancelled(allow_state=True)
