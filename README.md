@@ -131,3 +131,10 @@ how to make the comparison more rigorous.
 | Browser reconnects | Use the exact loopback URL above and check port 8000 is available. |
 
 Maintained by [Lakshya Soni](https://github.com/Lakshyalive).
+
+## License
+
+The original code, documentation and sample in this version are available
+under the [MIT License](LICENSE). Third-party books, media, models and
+dependencies retain their own terms. No rights to those materials are granted
+by this license.
